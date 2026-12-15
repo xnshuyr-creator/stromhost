@@ -2211,6 +2211,160 @@ if(csrf)init().catch(e=>toast(e.message));
 </body>
 </html>"""
 
+HTML = REVOKED_HTML
+
+SHARED_LOGIN_HTML = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>STROM HOST // {{ project }}</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#050b14;color:#f0f9ff;font:14px/1.5 system-ui,sans-serif;padding:16px}
+  .card{width:min(100%,400px);background:#0c1829;border:1px solid rgba(52,245,197,0.3);border-radius:18px;padding:24px;text-align:center}
+  h2{margin:0 0 8px;color:#34f5c5;font-size:18px}
+  p{margin:0 0 16px;color:#94b4cc;font-size:13px}
+  input{width:100%;box-sizing:border-box;padding:11px 13px;border-radius:12px;border:1px solid rgba(148,180,204,0.3);background:#050b14;color:#fff;margin-bottom:12px;outline:none}
+  button{width:100%;padding:11px;border-radius:12px;border:none;background:linear-gradient(135deg,#34f5c5,#38bdf8);color:#041118;font-weight:700;cursor:pointer}
+  .err{color:#ff6b81;font-size:12.5px;margin-top:10px;min-height:18px}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div style="margin-bottom:10px">{{ logo|safe }}</div>
+    <h2>Project: {{ project }}</h2>
+    <p>Enter assigned project password to access files & console</p>
+    <input id="pwd" type="password" placeholder="Project password">
+    <button id="btn">Unlock Project</button>
+    <div class="err" id="err"></div>
+  </div>
+<script>
+const $=id=>document.getElementById(id);
+async function unlock(){
+  $('err').textContent='';
+  const r=await fetch('/p/{{ project }}/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('pwd').value})});
+  const d=await r.json();
+  if(!r.ok){$('err').textContent=d.error||'Access denied';return;}
+  location.reload();
+}
+$('pwd').addEventListener('keydown',e=>{if(e.key==='Enter')unlock()});
+$('btn').onclick=unlock;
+</script>
+</body>
+</html>"""
+
+CLIENT_PANEL_HTML = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>STROM CLIENT // {{ project }}</title>
+<style>
+  body{margin:0;min-height:100vh;background:#050b14;color:#f0f9ff;font:14px/1.5 system-ui,sans-serif;padding:14px}
+  .wrap{max-width:960px;margin:0 auto}
+  .top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:#0c1829;border:1px solid rgba(52,245,197,0.28);border-radius:16px;padding:14px 18px;margin-bottom:14px}
+  .box{background:#0c1829;border:1px solid rgba(52,245,197,0.22);border-radius:16px;padding:16px;margin-bottom:14px}
+  h3{margin:0 0 10px;color:#34f5c5;font-size:13px;text-transform:uppercase;letter-spacing:1px}
+  input{padding:9px 12px;border-radius:10px;border:1px solid rgba(148,180,204,0.3);background:#050b14;color:#fff;outline:none}
+  button{padding:8px 13px;border-radius:10px;border:1px solid rgba(52,245,197,0.35);background:rgba(52,245,197,0.14);color:#8dfbe0;font-weight:600;cursor:pointer;margin:2px}
+  button.primary{background:linear-gradient(135deg,#34f5c5,#38bdf8);color:#041118;border:none}
+  button.danger{background:rgba(255,107,129,0.15);color:#ff94a4;border-color:rgba(255,107,129,0.35)}
+  pre{background:#03070e;border:1px solid rgba(148,180,204,0.2);border-radius:12px;padding:12px;height:220px;overflow:auto;font-family:monospace;font-size:12.5px;color:#b5f5ce;white-space:pre-wrap}
+  .item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div style="display:flex;align-items:center;gap:10px">{{ logo|safe }}<div><b>Project: {{ project }}</b><div style="font-size:12px;color:#94b4cc">Assigned Client Workspace</div></div></div>
+    <button class="danger" onclick="logout()">Lock / Logout</button>
+  </div>
+  <div class="box">
+    <h3>Files</h3>
+    <input type="file" id="upFiles" multiple>
+    <button class="primary" onclick="uploadFiles()">Upload</button>
+    <div id="fileList"></div>
+  </div>
+  <div class="box">
+    <h3>Run Command</h3>
+    <input id="cmdInp" placeholder="e.g. python main.py or node index.js" style="width:70%;max-width:420px">
+    <button class="primary" onclick="runCmd()">Run</button>
+    <div id="taskList" style="margin-top:10px"></div>
+    <pre id="logOut" style="margin-top:10px">Select or run a task to see logs...</pre>
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <input id="stdinInp" placeholder="Send stdin input..." style="flex:1">
+      <button class="primary" onclick="sendStdin()">Send</button>
+    </div>
+  </div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const P={{ project|tojson }};
+let csrf={{ csrf|tojson }}, curTid='';
+const enc=encodeURIComponent;
+async function api(url,method='GET',body){
+  let h={'X-CSRF':csrf};
+  if(body&&!(body instanceof FormData)){h['Content-Type']='application/json';body=JSON.stringify(body);}
+  const r=await fetch(url,{method,headers:h,body});
+  const d=await r.json();
+  if(!r.ok)throw Error(d.error||r.status);
+  return d;
+}
+async function logout(){await api('/p/'+enc(P)+'/logout','POST');location.reload();}
+async function loadFiles(){
+  const list=await api('/p/'+enc(P)+'/api/files');
+  $('fileList').innerHTML='';
+  for(const f of list){
+    const div=document.createElement('div');div.className='item';
+    div.innerHTML=`<span>${f.name} (${f.size} B)</span><div></div>`;
+    const bWrap=div.lastElementChild;
+    if(/\.(py|js|sh)$/i.test(f.name)){
+      const b=document.createElement('button');b.className='primary';b.textContent='Run';
+      b.onclick=async()=>{curTid=(await api('/p/'+enc(P)+'/api/run','POST',{file:f.name})).id;await poll();};
+      bWrap.appendChild(b);
+    }
+    const del=document.createElement('button');del.className='danger';del.textContent='Delete';
+    del.onclick=async()=>{await api('/p/'+enc(P)+'/api/file/'+f.name.split('/').map(enc).join('/'),'DELETE');await loadFiles();};
+    bWrap.appendChild(del);
+    $('fileList').appendChild(div);
+  }
+}
+async function uploadFiles(){
+  const fd=new FormData();
+  for(const f of $('upFiles').files)fd.append('files',f);
+  if(!$('upFiles').files.length)return;
+  await api('/p/'+enc(P)+'/api/files','POST',fd);$('upFiles').value='';await loadFiles();
+}
+async function runCmd(){
+  const cmd=$('cmdInp').value.trim();if(!cmd)return;
+  curTid=(await api('/p/'+enc(P)+'/api/terminal','POST',{cmd})).id;$('cmdInp').value='';await poll();
+}
+async function sendStdin(){
+  if(!curTid)return;
+  await api('/p/'+enc(P)+'/api/task/'+curTid+'/input','POST',{input:$('stdinInp').value});
+  $('stdinInp').value='';await poll();
+}
+async function poll(){
+  const s=await api('/p/'+enc(P)+'/api/status');
+  $('taskList').innerHTML='';
+  for(const t of s.tasks){
+    const div=document.createElement('div');div.className='item';
+    div.innerHTML=`<span>${t.file} · ${t.status} · ${t.ram} MB</span><div></div>`;
+    const bWrap=div.lastElementChild;
+    const view=document.createElement('button');view.textContent='Logs';view.onclick=()=>{curTid=t.id;poll();};
+    const stop=document.createElement('button');stop.className='danger';stop.textContent='Stop';
+    stop.onclick=async()=>{await api('/p/'+enc(P)+'/api/task/'+t.id+'/stop','POST');poll();};
+    bWrap.append(view,stop);$('taskList').appendChild(div);
+  }
+  if(curTid){
+    try{const lg=await api('/p/'+enc(P)+'/api/log/'+curTid);$('logOut').textContent=lg.log||'(No output)';}catch(e){}
+  }
+}
+loadFiles();poll();setInterval(poll,2500);
+</script>
+</body>
+</html>"""
+
 def start_auto_pinger(fallback_port):
     def _ping_loop():
         time.sleep(20)
